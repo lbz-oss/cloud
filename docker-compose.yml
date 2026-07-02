@@ -1,0 +1,84 @@
+version: "3.8"
+
+services:
+  # ──────────────────────────────────────
+  # MySQL 数据库（本地开发用；使用云 RDS 时可注释掉）
+  # ──────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: course-share-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: course_share
+      MYSQL_CHARSET: utf8mb4
+      MYSQL_COLLATION: utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./参考资料/init_database.sql:/docker-entrypoint-initdb.d/01_init.sql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot123"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ──────────────────────────────────────
+  # FastAPI 后端
+  # ──────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: course-share-backend
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    environment:
+      # ── 数据库 ──
+      # 用云 RDS：改 DB_HOST 为你的 RDS 地址
+      # 用本地 MySQL 容器：保持 DB_HOST=mysql
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-root123}
+      DB_NAME: ${DB_NAME:-course_share}
+
+      # ── JWT ──
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-to-a-random-secret}
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRE_MINUTES: 1440
+
+      # ── 存储 ──
+      STORAGE_MODE: ${STORAGE_MODE:-local}
+
+      # ── OSS（STORAGE_MODE=oss 时必填） ──
+      OSS_ACCESS_KEY_ID: ${OSS_ACCESS_KEY_ID:-}
+      OSS_ACCESS_KEY_SECRET: ${OSS_ACCESS_KEY_SECRET:-}
+      OSS_BUCKET: ${OSS_BUCKET:-}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-oss-cn-hangzhou.aliyuncs.com}
+    volumes:
+      - backend_uploads:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  # ──────────────────────────────────────
+  # Vue3 前端（Nginx 生产模式）
+  # ──────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: course-share-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  mysql_data:
+  backend_uploads:
